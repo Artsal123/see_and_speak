@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101827">
+<title>See & Speak AI</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:#f7f9fc;min-height:100vh}
+main{width:min(100%,620px);margin:auto;padding:20px 16px calc(28px + env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;gap:12px;margin:8px 0 18px}
+.logo{width:44px;height:44px;border-radius:14px;background:#2563eb;display:grid;place-items:center;font-size:23px}
+h1{font-size:23px;margin:0} .sub{color:#aab7cc;font-size:13px;margin-top:3px}
+.panel{background:#1b2739;border:1px solid #2c3b52;border-radius:20px;padding:14px;margin:12px 0}
+.preview{position:relative;overflow:hidden;border-radius:15px;background:#080d15;aspect-ratio:4/3;display:grid;place-items:center}
+video{width:100%;height:100%;object-fit:cover;display:none}
+#placeholder{color:#aab7cc;text-align:center;padding:20px}
+.status{font-size:13px;color:#b7c5d9;margin:12px 2px 0;min-height:18px}
+button{border:0;border-radius:15px;padding:15px 16px;font-size:16px;font-weight:700;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
+.primary{background:#3478f6;color:white;width:100%;margin-top:12px}
+.secondary{background:#2a3a52;color:#f7f9fc;flex:1}
+.controls{display:flex;gap:10px;margin-top:10px}
+#speak{font-size:18px;min-height:58px}
+.result{font-size:16px;line-height:1.5;min-height:48px;color:#f4f7fc}
+.small{font-size:12px;line-height:1.45;color:#9eacc1}
+.pill{display:inline-block;background:#263c5d;color:#cfe0ff;padding:5px 9px;border-radius:99px;font-size:12px;margin:4px 4px 0 0}
+footer{font-size:12px;line-height:1.5;color:#8798b1;margin:18px 3px}
+</style>
+</head>
+<body>
+<main>
+<header><div class="logo">👁️</div><div><h1>See & Speak AI</h1><div class="sub">Point your camera. Say “Speak”. Hear what it sees.</div></div></header>
+
+<section class="panel">
+  <div class="preview">
+    <video id="video" autoplay playsinline muted></video>
+    <div id="placeholder">📷<br><br>Start the camera to see the live preview</div>
+  </div>
+  <div class="status" id="cameraStatus">Camera is off.</div>
+  <button class="primary" id="cameraBtn">Start camera</button>
+</section>
+
+<section class="panel">
+  <button class="primary" id="speak" disabled>🎙️  SPEAK</button>
+  <div class="controls">
+    <button class="secondary" id="listenBtn" disabled>Enable voice command</button>
+    <button class="secondary" id="repeatBtn" disabled>🔊 Repeat</button>
+  </div>
+  <div class="status" id="voiceStatus">Start the camera first. Tap SPEAK, or enable voice command and say “Speak”.</div>
+</section>
+
+<section class="panel">
+  <strong>What I see</strong>
+  <p class="result" id="result">Your description will appear here.</p>
+  <div id="labels"></div>
+  <p class="small" id="modelStatus">Object-recognition model will load when you start the camera. The first load needs an internet connection.</p>
+</section>
+<footer>
+Camera and microphone access require permission. For iPhone Safari, open this page from a secure HTTPS website. Object recognition runs on your device after the model loads; it identifies common objects and speaks a short summary. It does not identify people.
+</footer>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3"></script>
+<script>
+const video=document.getElementById('video'), placeholder=document.getElementById('placeholder');
+const cameraBtn=document.getElementById('cameraBtn'), speakBtn=document.getElementById('speak');
+const listenBtn=document.getElementById('listenBtn'), repeatBtn=document.getElementById('repeatBtn');
+const resultEl=document.getElementById('result'), labelsEl=document.getElementById('labels');
+const cameraStatus=document.getElementById('cameraStatus'), voiceStatus=document.getElementById('voiceStatus');
+const modelStatus=document.getElementById('modelStatus');
+let stream=null, model=null, lastDescription='', recognition=null, listening=false, busy=false;
+
+async function loadModel(){
+  if(model) return model;
+  modelStatus.textContent='Loading object-recognition model…';
+  if(!window.cocoSsd) throw new Error('The recognition model could not load. Check your internet connection and refresh.');
+  model=await cocoSsd.load();
+  modelStatus.textContent='Ready. Recognition runs on this device.';
+  return model;
+}
+cameraBtn.addEventListener('click',async()=>{
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.style.display='none';placeholder.style.display='block';cameraBtn.textContent='Start camera';cameraStatus.textContent='Camera is off.';speakBtn.disabled=true;listenBtn.disabled=true;return;}
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+    video.srcObject=stream;video.style.display='block';placeholder.style.display='none';
+    await video.play();cameraBtn.textContent='Stop camera';cameraStatus.textContent='Camera is on — point it at an object or scene.';
+    speakBtn.disabled=false;listenBtn.disabled=false;
+    loadModel().catch(e=>modelStatus.textContent=e.message);
+  }catch(e){cameraStatus.textContent='Could not start camera: '+e.message+'. Check Safari camera permission and use an HTTPS page.';}
+});
+function say(text){
+  if(!('speechSynthesis' in window)){voiceStatus.textContent='Speech playback is not supported in this browser.';return;}
+  speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.rate=1;u.pitch=1;speechSynthesis.speak(u);
+}
+async function describe(){
+  if(!stream||busy)return;
+  busy=true;speakBtn.disabled=true;voiceStatus.textContent='Looking at the camera…';
+  try{
+    const m=await loadModel();
+    const predictions=await m.detect(video);
+    const found=predictions.filter(p=>p.score>=0.48).slice(0,6);
+    let description;
+    if(found.length===0) description='I can see the scene, but I could not confidently recognize a common object. Try pointing the camera a little closer or improving the lighting.';
+    else{
+      const counts={};found.forEach(p=>counts[p.class]=(counts[p.class]||0)+1);
+      const items=Object.entries(counts).map(([name,n])=>`${n>1?n+' ':''}${name}${n>1?'s':''}`);
+      description='I can see '+items.join(', ')+'.';
+    }
+    lastDescription=description;resultEl.textContent=description;
+    labelsEl.innerHTML='';
+    found.forEach(p=>{const s=document.createElement('span');s.className='pill';s.textContent=p.class+' · '+Math.round(p.score*100)+'%';labelsEl.appendChild(s);});
+    voiceStatus.textContent='Description ready.';
+    say(description);repeatBtn.disabled=false;
+  }catch(e){voiceStatus.textContent=e.message||'Something went wrong while recognizing the image.';}
+  finally{busy=false;speakBtn.disabled=false;}
+}
+speakBtn.addEventListener('click',describe);
+repeatBtn.addEventListener('click',()=>{if(lastDescription)say(lastDescription);});
+function startVoice(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){voiceStatus.textContent='Voice command recognition is not available in this Safari version. Tap SPEAK instead.';return;}
+  if(listening){recognition.stop();return;}
+  recognition=new SR();recognition.continuous=true;recognition.interimResults=false;recognition.lang='en-US';
+  recognition.onstart=()=>{listening=true;listenBtn.textContent='Stop listening';voiceStatus.textContent='Listening — say “Speak”.';};
+  recognition.onresult=e=>{
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      if(e.results[i].isFinal && e.results[i][0].transcript.toLowerCase().includes('speak')){describe();}
+    }
+  };
+  recognition.onerror=e=>{voiceStatus.textContent='Voice command issue: '+e.error+'. You can still tap SPEAK.';};
+  recognition.onend=()=>{listening=false;listenBtn.textContent='Enable voice command';};
+  try{recognition.start();}catch(e){voiceStatus.textContent='Could not start listening. Try again or tap SPEAK.';}
+}
+listenBtn.addEventListener('click',startVoice);
+if(!navigator.mediaDevices?.getUserMedia){cameraStatus.textContent='Camera access needs a modern browser and a secure HTTPS page.';cameraBtn.disabled=true;}
+</script>
+</body>
+</html>
